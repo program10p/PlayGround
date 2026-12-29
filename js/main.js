@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { createWorld } from './arena.js';
 import { createHero, updateHero, triggerMuzzleFlash, HERO_STYLES } from './characters.js';
 import { AudioEngine } from './audio.js';
@@ -33,6 +34,19 @@ const DASH_CD = 2.4, DASH_TIME = 0.17, DASH_SPEED = 30;
 const PULSE_CD = 7.0, PULSE_RADIUS = 4.8, PULSE_FUSE = 1.25;
 const OD_DURATION = 7.5;
 const PLAYER_GUN = { mag: 28, interval: 0.112, reload: 1.35, damage: 14, headMult: 1.5, spread: 0.0055, odInterval: 0.06, odDamage: 12 };
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+const TOTAL_UPGRADES = 20;
+
+const UPGRADE_DEFS = [
+  { id: 'damage', tag: 'DAMAGE', name: 'PLASMA CORE', desc: 'Overcharged pulse rounds. Every level adds +9% rifle damage and a touch more headshot power.', max: 5, costs: [80, 140, 220, 330, 470],
+    icon: '<path d="M18 3 7 18h7l-2 11 12-16h-7Z" fill="currentColor"/>' },
+  { id: 'rate', tag: 'FIRE RATE', name: 'CYCLER COILS', desc: 'Faster capacitor cycling. Every level adds +6% fire rate for both normal fire and Overdrive.', max: 5, costs: [80, 140, 220, 330, 470],
+    icon: '<path d="M5 8l8 8-8 8M15 8l8 8-8 8M26 8v16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' },
+  { id: 'mag', tag: 'MAGAZINE', name: 'EXTENDED CELL', desc: 'A denser ammo cell. Every level adds +4 rounds to the magazine before reloading.', max: 5, costs: [70, 120, 190, 280, 400],
+    icon: '<rect x="8" y="4" width="16" height="24" rx="3" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 10h8M12 15h8M12 20h8" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
+  { id: 'handling', tag: 'HANDLING', name: 'STABILIZER', desc: 'Tighter tolerances and faster swaps. Every level cuts reload time by 7% and spread by 6%.', max: 5, costs: [70, 120, 190, 280, 400],
+    icon: '<circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="16" cy="16" r="3.2" fill="currentColor"/><path d="M16 3v5M16 24v5M3 16h5M24 16h5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' },
+];
 
 const params = new URLSearchParams(location.search);
 const touchOverride = params.get('touch') === '1' ? true : params.get('touch') === '0' ? false : null;
@@ -52,21 +66,24 @@ const els = {
   killFeed: $('killFeed'), radar: $('radarCanvas'),
   abDash: $('abDash'), abPulse: $('abPulse'), abSuper: $('abSuper'), dashCool: $('dashCool'), pulseCool: $('pulseCool'),
   superFill: $('superFill'), superPct: $('superPct'),
-  weaponCard: $('weaponCard'), weaponMode: $('weaponMode'), weaponName: $('weaponName'), reloadHint: $('reloadHint'),
+  weaponCard: $('weaponCard'), weaponMode: $('weaponMode'), weaponName: $('weaponName'), weaponTier: $('weaponTier'), reloadHint: $('reloadHint'),
   ammoNow: $('ammoNow'), ammoMax: $('ammoMax'), magBar: $('magBar'), reloadFill: $('reloadFill'), reloadTrack: $('reloadTrack'),
-  crosshair: $('crosshair'), hitmarker: $('hitmarker'), nameplates: $('nameplates'), dmgLayer: $('dmgLayer'),
+  crosshair: $('crosshair'), aimTag: $('aimTag'), hitmarker: $('hitmarker'), nameplates: $('nameplates'), dmgLayer: $('dmgLayer'),
   announce: $('announce'), announceKicker: $('announceKicker'), announceTitle: $('announceTitle'), announceSub: $('announceSub'),
   respawn: $('respawn'), respawnArc: $('respawnArc'), respawnCount: $('respawnCount'),
   lowHealth: $('lowHealth'), damageVignette: $('damageVignette'), whiteFlash: $('whiteFlash'),
-  mobileAmmo: $('mobileAmmo'), btnFire: $('btnFire'), btnJump: $('btnJump'), btnDash: $('btnDash'), btnPulse: $('btnPulse'),
+  mobileAmmo: $('mobileAmmo'), btnFire: $('btnFire'), btnAim: $('btnAim'), fireStick: $('fireStick'), btnJump: $('btnJump'), btnDash: $('btnDash'), btnPulse: $('btnPulse'),
   btnSuper: $('btnSuper'), superRing: $('superRing'), btnPauseMobile: $('btnPauseMobile'),
   joyZone: $('joyZone'), joyBase: $('joyBase'), joyStick: $('joyStick'), lookZone: $('lookZone'),
-  goKicker: $('goKicker'), goTitle: $('goTitle'), goA: $('goA'), goO: $('goO'),
+  goKicker: $('goKicker'), goTitle: $('goTitle'), goA: $('goA'), goO: $('goO'), goReward: $('goReward'),
   goMvpName: $('goMvpName'), statKills: $('statKills'), statDamage: $('statDamage'), statAccuracy: $('statAccuracy'),
   statHeadshots: $('statHeadshots'), statStreak: $('statStreak'), statTime: $('statTime'),
   pauseA: $('pauseA'), pauseO: $('pauseO'),
   qualityGrid: $('qualityGrid'), qualityNote: $('qualityNote'), sensRange: $('sensRange'), sensLabel: $('sensLabel'),
-  volRange: $('volRange'), volLabel: $('volLabel'), btnAssist: $('btnAssist'), btnMenuSound: $('btnMenuSound'),
+  volRange: $('volRange'), volLabel: $('volLabel'), btnAssist: $('btnAssist'), btnInk: $('btnInk'), btnMenuSound: $('btnMenuSound'),
+  armory: $('armory'), armoryGrid: $('armoryGrid'), armoryCores: $('armoryCores'), armoryBank: $('armoryBank'),
+  armoryTierName: $('armoryTierName'), armoryTierFill: $('armoryTierFill'), armoryTierSub: $('armoryTierSub'), armoryStats: $('armoryStats'),
+  menuCores: $('menuCores'),
 };
 const W0 = () => window.innerWidth, H0 = () => window.innerHeight;
 
@@ -74,7 +91,7 @@ const W0 = () => window.innerWidth, H0 = () => window.innerHeight;
    Settings
    ========================================================================== */
 const SETTINGS_KEY = 'novafrag.settings.v1';
-const settings = { quality: 'auto', sensitivity: 1, volume: 0.7, muted: false, assist: true };
+const settings = { quality: 'auto', sensitivity: 1, volume: 0.7, muted: false, assist: true, ink: true };
 try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
   if (saved && typeof saved === 'object') {
@@ -83,10 +100,67 @@ try {
     if (Number.isFinite(saved.volume)) settings.volume = clamp(saved.volume, 0, 1);
     if (typeof saved.muted === 'boolean') settings.muted = saved.muted;
     if (typeof saved.assist === 'boolean') settings.assist = saved.assist;
+    if (typeof saved.ink === 'boolean') settings.ink = saved.ink;
   }
 } catch { /* storage unavailable */ }
 if (qualityOverride) settings.quality = qualityOverride;
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
+
+/* ==========================================================================
+   Profile: Cores + persistent weapon upgrades
+   ========================================================================== */
+const PROFILE_KEY = 'novafrag.profile.v1';
+const profile = { cores: 150, upgrades: { damage: 0, rate: 0, mag: 0, handling: 0 } };
+try {
+  const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+  if (saved && typeof saved === 'object') {
+    if (Number.isFinite(saved.cores)) profile.cores = Math.max(0, Math.floor(saved.cores));
+    if (saved.upgrades && typeof saved.upgrades === 'object') {
+      for (const def of UPGRADE_DEFS) {
+        const lv = saved.upgrades[def.id];
+        if (Number.isFinite(lv)) profile.upgrades[def.id] = clamp(Math.floor(lv), 0, def.max);
+      }
+    }
+  }
+} catch { /* storage unavailable */ }
+function saveProfile() { try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch { /* ignore */ } }
+
+function computeGun(up = profile.upgrades) {
+  const dmgMul = 1 + 0.09 * (up.damage || 0);
+  const rateMul = 1 + 0.06 * (up.rate || 0);
+  const reloadMul = 1 - 0.07 * (up.handling || 0);
+  const spreadMul = 1 - 0.06 * (up.handling || 0);
+  return {
+    mag: Math.round(PLAYER_GUN.mag + 4 * (up.mag || 0)),
+    interval: PLAYER_GUN.interval / rateMul,
+    reload: PLAYER_GUN.reload * reloadMul,
+    damage: PLAYER_GUN.damage * dmgMul,
+    headMult: PLAYER_GUN.headMult + 0.02 * (up.damage || 0),
+    spread: PLAYER_GUN.spread * spreadMul,
+    odInterval: PLAYER_GUN.odInterval / rateMul,
+    odDamage: PLAYER_GUN.odDamage * dmgMul,
+  };
+}
+let gun = computeGun();
+function weaponLevelTotal(up = profile.upgrades) {
+  let t = 0;
+  for (const def of UPGRADE_DEFS) t += up[def.id] || 0;
+  return t;
+}
+function weaponTier(up = profile.upgrades) {
+  const total = weaponLevelTotal(up);
+  return { total, tier: 1 + Math.min(4, Math.floor(total / 5)), nextAt: (Math.floor(total / 5) + 1) * 5 };
+}
+function tierLabel(tier = weaponTier().tier) { return 'MK ' + ROMAN[clamp(tier, 1, 5) - 1]; }
+function applyGunUpgradeToPlayer() {
+  gun = computeGun();
+  if (!player) return;
+  const prevMax = player.magSize;
+  player.magSize = gun.mag;
+  if (player.ammo > player.magSize) player.ammo = player.magSize;
+  else if (player.magSize > prevMax) player.ammo = Math.min(player.magSize, player.ammo + (player.magSize - prevMax));
+  if (player.reloadTimer > 0) player.reloadTimer = Math.min(player.reloadTimer, gun.reload);
+}
 
 /* ==========================================================================
    GPU probe, renderer, scene, camera
@@ -151,6 +225,99 @@ try {
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
+
+/* ---- Comic ink pass: Borderlands-inspired depth/tone ink lines + cel color grade ---- */
+const InkShader = {
+  name: 'ComicInkShader',
+  uniforms: {
+    tDiffuse: { value: null }, tDepth: { value: null },
+    uRes: { value: new THREE.Vector2(1280, 720) }, uNear: { value: 0.08 }, uFar: { value: 420 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tDepth;
+    uniform vec2 uRes;
+    uniform float uNear;
+    uniform float uFar;
+    varying vec2 vUv;
+    #include <packing>
+
+    float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+    float viewDist(vec2 uv) {
+      float d = texture2D(tDepth, uv).x;
+      if (d >= 0.99995) return uFar * 1.8;
+      return -perspectiveDepthToViewZ(d, uNear, uFar);
+    }
+
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      vec2 px = 1.0 / uRes;
+      vec2 o = px * 1.15 * max(1.0, uRes.y / 1080.0);
+
+      // Depth gradient -> silhouettes + creases
+      float dC = viewDist(vUv);
+      float dL = viewDist(vUv - vec2(o.x, 0.0));
+      float dR = viewDist(vUv + vec2(o.x, 0.0));
+      float dU = viewDist(vUv + vec2(0.0, o.y));
+      float dD = viewDist(vUv - vec2(0.0, o.y));
+      float dUL = viewDist(vUv + vec2(-o.x, o.y));
+      float dUR = viewDist(vUv + vec2(o.x, o.y));
+      float dDL = viewDist(vUv + vec2(-o.x, -o.y));
+      float dDR = viewDist(vUv + vec2(o.x, -o.y));
+
+      float gx = (dL + 0.5 * (dUL + dDL)) - (dR + 0.5 * (dUR + dDR));
+      float gy = (dU + 0.5 * (dUL + dUR)) - (dD + 0.5 * (dDL + dDR));
+      float grad = sqrt(gx * gx + gy * gy) * 0.25;
+      float nearD = max(0.3, min(dC, min(min(dL, dR), min(dU, dD))));
+      float edge = smoothstep(0.045, 0.17, grad / nearD);
+
+      float lap = (abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC)) * 0.5;
+      float crease = smoothstep(0.07, 0.26, lap / max(dC, 0.5));
+
+      // Tone edges -> graphic interior linework
+      vec3 cL = texture2D(tDiffuse, vUv - vec2(o.x, 0.0)).rgb;
+      vec3 cR = texture2D(tDiffuse, vUv + vec2(o.x, 0.0)).rgb;
+      vec3 cU = texture2D(tDiffuse, vUv + vec2(0.0, o.y)).rgb;
+      vec3 cD = texture2D(tDiffuse, vUv - vec2(0.0, o.y)).rgb;
+      float lEdge = abs(luma(cL) - luma(cR)) + abs(luma(cU) - luma(cD));
+      float lSum = luma(cL) + luma(cR) + luma(cU) + luma(cD) + 0.25;
+      float inkL = smoothstep(0.24, 0.78, lEdge / lSum) * 0.6;
+
+      float ink = clamp(max(edge, max(crease * 0.75, inkL)), 0.0, 1.0);
+
+      // Saturated comic grade with cel-like luminance banding
+      vec3 g = max(col, vec3(0.0));
+      float L0 = max(luma(g), 1e-4);
+      g = mix(vec3(L0), g, 1.34);
+      g *= 1.04;
+      float L1 = max(luma(g), 1e-4);
+      float Lp = pow(L1, 0.4545);
+      float q = floor(Lp * 6.5 + 0.5) / 6.5;
+      float ratio = pow((q + 0.025) / (Lp + 0.025), 2.2);
+      g *= mix(1.0, ratio, 0.46);
+      g *= mix(vec3(0.94, 0.99, 1.06), vec3(1.04, 1.0, 0.95), smoothstep(0.08, 0.7, Lp));
+
+      g = mix(g, vec3(0.004, 0.006, 0.013), ink * 0.93);
+      gl_FragColor = vec4(max(g, vec3(0.0)), 1.0);
+    }
+  `,
+};
+const inkPass = new ShaderPass(InkShader);
+inkPass.needsSwap = true;
+const _inkRenderBase = inkPass.render.bind(inkPass);
+inkPass.render = function (renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+  this.uniforms.tDepth.value = readBuffer.depthTexture;
+  _inkRenderBase(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+};
+composer.addPass(inkPass);
+
 const bloomPass = new UnrealBloomPass(new THREE.Vector2(W0(), H0()), 0.55, 0.55, 0.72);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
@@ -205,9 +372,23 @@ function applyQuality() {
   renderer.toneMappingExposure = cfg.exposure;
   document.querySelectorAll('#qualityGrid .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.quality === settings.quality));
   const rw = Math.round(w * pr), rh = Math.round(h * pr);
+  // Attach a depth texture to both composer buffers so the ink pass can read scene depth.
+  for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+    rt.depthTexture?.dispose?.();
+    const dt = new THREE.DepthTexture(rw, rh);
+    dt.type = THREE.UnsignedIntType;
+    dt.format = THREE.DepthFormat;
+    dt.minFilter = THREE.NearestFilter; dt.magFilter = THREE.NearestFilter;
+    rt.depthTexture = dt;
+    rt.dispose();
+  }
+  inkPass.enabled = !!settings.ink;
+  inkPass.uniforms.uRes.value.set(rw, rh);
+  inkPass.uniforms.uNear.value = camera.near;
+  inkPass.uniforms.uFar.value = camera.far;
   const modeTxt = settings.quality === 'auto' ? `AUTO → ${cfg.label}` : cfg.label;
   const gpuTxt = gpu.software ? 'software renderer' : 'hardware accelerated';
-  const extras = cfg.bloom ? `bloom ${cfg.bloomStrength.toFixed(2)}` : 'bloom off';
+  const extras = `${cfg.bloom ? `bloom ${cfg.bloomStrength.toFixed(2)}` : 'bloom off'} · ink ${settings.ink ? 'on' : 'off'}`;
   els.qualityNote.innerHTML = `<b>${modeTxt}</b> · ${w}×${h} CSS → ${rw}×${rh} render (${pr.toFixed(2)}×) · ${extras} · shadows ${cfg.shadows ? cfg.shadows : 'off'}<br>${gpuTxt}${gpu.software ? ' (SwiftShader / CPU — 4K ULTRA is best on a GPU)' : ''}.`;
 }
 
@@ -241,7 +422,7 @@ function makeCombatant(def) {
     yaw: def.team === 'alpha' ? 0 : Math.PI, pitch: 0,
     maxHp: def.hp, maxShield: def.shield, hp: def.hp, shield: def.shield,
     alive: true, respawnTimer: 0, spawnInvuln: 1.4, lastDamageTime: 99, lastDamager: null,
-    magSize: def.isPlayer ? PLAYER_GUN.mag : def.ai.mag, ammo: def.isPlayer ? PLAYER_GUN.mag : def.ai.mag,
+    magSize: def.isPlayer ? gun.mag : def.ai.mag, ammo: def.isPlayer ? gun.mag : def.ai.mag,
     reloadTimer: 0, fireCooldown: 0, dashCooldown: 0, dashTimer: 0, dashDir: new THREE.Vector3(),
     pulseCooldown: 0, overdriveMeter: 0, overdriveTimer: 0,
     kills: 0, deaths: 0, damageDealt: 0, shots: 0, hits: 0, headshots: 0, streak: 0, bestStreak: 0,
@@ -269,12 +450,21 @@ for (const def of ROSTER) {
 }
 for (const c of combatants) if (!c.isPlayer) c.char.group.visible = false;
 
-/* build HUD ammo pips */
+/* build HUD ammo pips (rebuilt whenever the magazine upgrade changes capacity) */
 const magPips = [];
-for (let i = 0; i < PLAYER_GUN.mag; i++) {
-  const pip = document.createElement('i');
-  els.magBar.appendChild(pip); magPips.push(pip);
+let magPipsFor = 0;
+function buildMagPips(count) {
+  if (!els.magBar || count === magPipsFor) return;
+  magPipsFor = count;
+  els.magBar.innerHTML = '';
+  magPips.length = 0;
+  els.magBar.style.gap = count > 32 ? '1px' : '';
+  for (let i = 0; i < count; i++) {
+    const pip = document.createElement('i');
+    els.magBar.appendChild(pip); magPips.push(pip);
+  }
 }
+buildMagPips(gun.mag);
 
 /* ==========================================================================
    Camera rig state
@@ -284,6 +474,8 @@ const cam = {
   pos: new THREE.Vector3(0, 3, 20), shake: 0, kick: 0, snap: true, deadT: 0, orbit: 0,
   menu: { hx: -1.0, hz: 3.35, yaw: Math.PI, phi: 0.12 },
 };
+// Aim / soft-lock state (RMB on desktop, AIM button on touch)
+const aim = { on: false, lock: null, blend: 0, vis: 0 };
 
 const match = {
   state: 'menu', phase: 'idle', timer: MATCH_TIME, countdown: 0, countStep: 4, endingTimer: 0,
@@ -492,7 +684,7 @@ function handleKill(target, attacker, isHead, kind) {
   }
 
   if (target.isPlayer) {
-    audio.death(); firingInput = false; resetTouchFire();
+    audio.death(); firingInput = false; resetTouchFire(); resetTouchAim(); resetAimState();
     cam.deadT = 0;
   }
   updateHUD(true);
@@ -584,8 +776,8 @@ function muzzleOf(c, out) {
   return out;
 }
 
-function applyAimAssist(origin, dir) {
-  let best = null, bestAng = 0.16;
+function applyAimAssist(origin, dir, strength = 0.62, cone = 0.16) {
+  let best = null, bestAng = cone;
   for (const c of combatants) {
     if (!c.alive || c.team === player.team) continue;
     _pt.set(c.pos.x, c.pos.y + 1.35 * c.scale, c.pos.z).sub(origin);
@@ -597,14 +789,78 @@ function applyAimAssist(origin, dir) {
     if (wall && wall.distance < d - 0.6) continue;
     bestAng = ang; best = _pt.clone();
   }
-  if (best) dir.lerp(best, 0.62).normalize();
+  if (best) dir.lerp(best, strength).normalize();
+}
+
+const _aimT = new THREE.Vector3();
+function findAimTarget(origin, dir, maxAng) {
+  let best = null, bestScore = 1e9;
+  for (const c of combatants) {
+    if (!c.alive || c.team === player.team) continue;
+    _aimT.set(c.pos.x, c.pos.y + 1.32 * c.scale, c.pos.z).sub(origin);
+    const d = _aimT.length();
+    if (d < 1.4 || d > 52) continue;
+    _aimT.divideScalar(d);
+    const ang = Math.acos(clamp(dir.dot(_aimT), -1, 1));
+    if (ang > maxAng) continue;
+    if (world.raycast(origin, _aimT, d - 0.85)) continue;
+    const score = ang * 14 + d * 0.012;
+    if (score < bestScore) { bestScore = score; best = c; }
+  }
+  return best;
+}
+
+function updateAim(dt) {
+  const live = match.state === 'playing' && match.phase === 'live' && player.alive;
+  // The fire button doubles as an aim joystick on touch screens.
+  if (touchMode && _touchFire && live) {
+    const fx = touch.fireX, fy = touch.fireY;
+    if (fx !== 0 || fy !== 0) {
+      const sens = settings.sensitivity;
+      cam.yaw -= fx * 2.45 * sens * dt;
+      cam.pitch = clamp(cam.pitch - fy * 1.75 * sens * dt, -1.05, 1.0);
+    }
+  }
+  const held = live && (focusInput || (touchMode && _touchAim));
+  if (held !== aim.on) {
+    aim.on = held;
+    if (held) audio.aimOn(); else audio.aimOff();
+  }
+  if (!aim.on) {
+    aim.lock = null; _aimTarget = null;
+    aim.blend = damp(aim.blend, 0, 12, dt);
+    document.body.classList.remove('is-aiming');
+    return;
+  }
+  const cp = Math.cos(cam.pitch), sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  _dir.set(-sy * cp, Math.sin(cam.pitch), -cy * cp);
+  _from.copy(camera.position);
+  let lock = null;
+  if (settings.assist) {
+    lock = findAimTarget(_from, _dir, 0.19);
+    if (lock) {
+      const tx = lock.pos.x, ty = lock.pos.y + 1.38 * lock.scale, tz = lock.pos.z;
+      const dx = tx - _from.x, dy = ty - _from.y, dz = tz - _from.z;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const wantYaw = Math.atan2(-dx, -dz);
+      const wantPitch = Math.asin(clamp(dy / len, -1, 1));
+      const k = 1 - Math.exp(-4.4 * dt);
+      cam.yaw += wrapAngle(wantYaw - cam.yaw) * k;
+      cam.pitch = clamp(cam.pitch + (wantPitch - cam.pitch) * k * 0.9, -1.05, 1.0);
+    }
+  }
+  aim.lock = lock;
+  if (lock && lock !== _aimTarget) audio.aimLock();
+  _aimTarget = lock;
+  aim.blend = damp(aim.blend, 1, 13, dt);
+  document.body.classList.add('is-aiming');
 }
 
 function firingIn() { return firingInput || (touchMode && _touchFire); }
 
 function startReload(c) {
   if (!c.alive || c.reloadTimer > 0 || c.ammo >= c.magSize) return false;
-  c.reloadTimer = c.isPlayer ? PLAYER_GUN.reload : c.ai.reload;
+  c.reloadTimer = c.isPlayer ? gun.reload : c.ai.reload;
   if (c.ai) { c.ai.burstLeft = 0; c.ai.burstPause = Math.max(c.ai.burstPause, 0.3); }
   if (c.isPlayer) audio.reloadStart();
   return true;
@@ -620,14 +876,16 @@ function updatePlayerFire() {
 
 function firePlayerShot() {
   const c = player, od = c.overdriveTimer > 0;
-  c.fireCooldown += od ? PLAYER_GUN.odInterval : PLAYER_GUN.interval;
+  c.fireCooldown += od ? gun.odInterval : gun.interval;
   c.ammo--; c.shots++;
   camera.getWorldPosition(_from);
   camera.getWorldDirection(_dir);
-  if (touchMode && settings.assist) applyAimAssist(_from, _dir);
-  const focus = focusInput && !touchMode;
+  if (settings.assist && ((touchMode && _touchFire) || aim.on)) {
+    applyAimAssist(_from, _dir, aim.on ? 0.88 : 0.62, aim.on ? 0.21 : 0.16);
+  }
+  const focus = aim.on || (focusInput && !touchMode);
   const moving = Math.hypot(c.vel.x, c.vel.z) / 6.4;
-  const spread = PLAYER_GUN.spread * (focus ? 0.4 : 1) * (od ? 0.72 : 1) + moving * 0.0045 + (c.grounded ? 0 : 0.011);
+  const spread = gun.spread * (focus ? 0.4 : 1) * (od ? 0.72 : 1) + moving * 0.0045 + (c.grounded ? 0 : 0.011);
   _dir.x += rnd(spread, -spread); _dir.y += rnd(spread, -spread); _dir.z += rnd(spread, -spread);
   _dir.normalize();
   const wall = world.raycast(_from, _dir, 90);
@@ -649,8 +907,8 @@ function firePlayerShot() {
   if (hit) {
     const t = hit.target;
     const falloff = clamp(1 - Math.max(0, hit.distance - 26) / 34, 0.62, 1);
-    let dmg = (od ? PLAYER_GUN.odDamage : PLAYER_GUN.damage) * falloff;
-    if (hit.head) dmg *= PLAYER_GUN.headMult;
+    let dmg = (od ? gun.odDamage : gun.damage) * falloff;
+    if (hit.head) dmg *= gun.headMult;
     const dealt = applyDamage(t, dmg, c, hit.head, od ? 'overdrive' : 'bullet');
     _nrm.copy(_dir).negate();
     fx.impact(end, _nrm, t.team === 'omega' ? 0xff6c9a : 0xffd27a, dealt > 0 ? 0.9 : 0.45);
@@ -880,12 +1138,14 @@ function updatePickups(dt) {
    ========================================================================== */
 const keys = new Set();
 let firingInput = false, focusInput = false, lastFrame = performance.now();
-let _touchFire = false;
+let _touchFire = false, _touchAim = false;
+let _aimTarget = null;
 
 function resetCombatant(c, full) {
   c.alive = true; c.hp = c.maxHp; c.shield = c.maxShield; c.spawnInvuln = 1.6;
   c.pos.set(c.spawn.x, 0, c.spawn.z); c.y = 0; c.vy = 0; c.vel.set(0, 0, 0);
   c.yaw = c.team === 'alpha' ? 0 : Math.PI; c.pitch = 0; c.animYaw = c.yaw;
+  if (c.isPlayer) c.magSize = gun.mag;
   c.ammo = c.magSize; c.reloadTimer = 0; c.fireCooldown = 0; c.dashTimer = 0; c.overdriveTimer = 0;
   c.lastDamageTime = 99; c.lastDamager = null; c.respawnTimer = 0;
   c.forwardVis = 0; c.strafeVis = 0; c.speedVis = 0;
@@ -929,7 +1189,8 @@ function resetMatch() {
   world.resetPickups();
   cam.yaw = 0; cam.pitch = -0.055; cam.snap = true; cam.shake = 0; cam.kick = 0; cam.fovKick = 0; cam.shoulder = 0.78; cam.deadT = 0;
   whiteFlash = 0; vignette = 0; lowFx = 0; hurtSfxT = 0; botSfxT = 0;
-  firingInput = false; focusInput = false; _touchFire = false; keys.clear(); resetTouch();
+  firingInput = false; focusInput = false; _touchFire = false; _touchAim = false; keys.clear(); resetTouch(); resetAimState();
+  buildMagPips(gun.mag);
   els.scoreAlpha.textContent = '0'; els.scoreOmega.textContent = '0';
   world.updateScoreboard(0, 0, formatTime(MATCH_TIME));
   updateHUD(true);
@@ -938,7 +1199,8 @@ function resetMatch() {
 function startMatch() {
   audio.init();
   audio.setVolume(settings.volume); audio.setMuted(settings.muted);
-  audio.startMusic();
+  audioUnlocked = true;
+  audio.startMusic('match');
   closeAllModals();
   resetMatch();
   match.phase = 'countdown'; match.countdown = 2.4; match.countStep = 3;
@@ -954,7 +1216,7 @@ function startMatch() {
 function endMatch(winner, reason) {
   if (match.phase !== 'live' && match.phase !== 'countdown') return;
   match.phase = 'ending'; match.winner = winner; match.reason = reason; match.endingTimer = 1.7;
-  firingInput = false; focusInput = false; _touchFire = false; resetTouch();
+  firingInput = false; focusInput = false; _touchFire = false; resetTouch(); resetAimState();
   const isDraw = winner === 'draw';
   const title = winner === 'alpha' ? 'VICTORY' : winner === 'omega' ? 'DEFEAT' : 'DRAW';
   announce('MATCH COMPLETE', title, reason, winner === 'alpha' ? 'gold' : winner === 'omega' ? 'danger' : '', 1.8);
@@ -985,9 +1247,49 @@ function showGameOver() {
   els.statHeadshots.textContent = player.headshots;
   els.statStreak.textContent = player.bestStreak;
   els.statTime.textContent = formatTime(match.elapsed);
+  // Cores payout: eliminations + damage + victory bonus.
+  const earned = Math.max(12, Math.round(player.kills * 12 + player.damageDealt * 0.1 + (won ? 50 : player.kills > 0 ? 15 : 0)));
+  profile.cores += earned;
+  saveProfile();
+  updateCoreDisplays(true);
+  els.goReward.innerHTML = `CORES EARNED <b>+${earned}</b> · BANK <span>${profile.cores}</span>`;
   if (won) audio.victory(); else if (lost) audio.defeat();
   hideAnnounce();
   lastFrame = performance.now();
+}
+
+const SCENE_BY_STATE = { menu: 'menu', playing: 'match', paused: 'paused', gameover: 'gameover' };
+let audioUnlocked = false;
+function unlockAudio() {
+  audio.init();
+  const sc = SCENE_BY_STATE[match.state] || 'menu';
+  if (!audioUnlocked) {
+    audioUnlocked = true;
+    audio.startMusic(sc);
+  } else {
+    audio.setScene(sc);
+    if (!audio.musicOn) audio.startMusic(sc);
+  }
+}
+function sceneAudio() {
+  const sc = SCENE_BY_STATE[match.state] || 'menu';
+  if (audioUnlocked) {
+    if (!audio.musicOn) audio.startMusic(sc);
+    else audio.setScene(sc);
+  } else {
+    audio.setScene(sc);
+  }
+}
+function armAudioUnlock() {
+  const unlock = () => {
+    unlockAudio();
+    window.removeEventListener('pointerdown', unlock, true);
+    window.removeEventListener('keydown', unlock, true);
+    window.removeEventListener('touchstart', unlock, true);
+  };
+  window.addEventListener('pointerdown', unlock, true);
+  window.addEventListener('keydown', unlock, true);
+  window.addEventListener('touchstart', unlock, true);
 }
 
 function setState(s) {
@@ -1000,7 +1302,12 @@ function setState(s) {
   els.gameover.classList.toggle('hidden', s !== 'gameover');
   els.hud.setAttribute('aria-hidden', s === 'menu' || s === 'gameover' ? 'true' : 'false');
   els.nameplates.style.display = s === 'menu' || s === 'gameover' ? 'none' : '';
-  if (s !== 'playing') { firingInput = false; focusInput = false; _touchFire = false; }
+  if (s !== 'playing') {
+    firingInput = false; focusInput = false;
+    resetTouch();
+    resetAimState();
+  }
+  sceneAudio();
 }
 
 function pauseMatch() {
@@ -1085,22 +1392,37 @@ let jumpBuffer = 0;
 let simTime = 0;
 let menuSwayLock = false;
 
-const touch = { joyId: null, lookId: null, fireId: null, joyCx: 0, joyCy: 0, joyR: 42, lookX: 0, lookY: 0, joyX: 0, joyY: 0 };
+const touch = { joyId: null, lookId: null, fireId: null, joyCx: 0, joyCy: 0, joyR: 42, lookX: 0, lookY: 0, joyX: 0, joyY: 0, fireX: 0, fireY: 0 };
 
 function resetJoyBase() {
   if (!els.joyBase) return;
   els.joyBase.style.left = ''; els.joyBase.style.top = ''; els.joyBase.style.bottom = '';
 }
+function resetTouchAim() {
+  _touchAim = false;
+  els.btnAim?.classList.remove('active', 'down');
+  els.btnAim?.setAttribute('aria-pressed', 'false');
+}
+function resetAimState() {
+  aim.on = false; aim.lock = null; aim.blend = 0; _aimTarget = null;
+  resetTouchAim();
+  document.body.classList.remove('is-aiming');
+  els.crosshair?.classList.remove('aiming', 'locked');
+  els.aimTag?.classList.remove('show');
+}
 function resetTouchFire() {
   _touchFire = false;
+  touch.fireX = 0; touch.fireY = 0;
   els.btnFire?.classList.remove('down');
+  if (els.fireStick) els.fireStick.style.transform = '';
+  els.btnFire?.querySelectorAll('.fire-dir').forEach(d => d.classList.remove('active'));
 }
 function resetTouch() {
   touch.joyId = null; touch.lookId = null; touch.fireId = null;
   touch.joyX = touch.joyY = 0;
   resetTouchFire();
+  resetTouchAim();
   els.joyZone?.classList.remove('active');
-  els.btnFire?.classList.remove('down');
   if (els.joyStick) els.joyStick.style.transform = '';
   resetJoyBase();
   document.querySelectorAll('.tbtn.down').forEach(b => b.classList.remove('down'));
@@ -1109,12 +1431,9 @@ function resetTouch() {
 function applyTouchMode(on) {
   touchMode = on;
   document.body.classList.toggle('touch-mode', on);
-  if (on) {
-    firingInput = false; focusInput = false;
-    if (document.pointerLockElement === canvasEl) document.exitPointerLock?.();
-  } else {
-    resetTouch();
-  }
+  firingInput = false; focusInput = false;
+  resetTouch(); resetAimState();
+  if (on && document.pointerLockElement === canvasEl) document.exitPointerLock?.();
 }
 
 function updateJoyFromEvent(e) {
@@ -1191,21 +1510,63 @@ function bindTouch() {
   els.lookZone.addEventListener('pointercancel', endLook);
   els.lookZone.addEventListener('lostpointercapture', endLook);
 
+  const updateFireStick = e => {
+    const rect = els.btnFire.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    const R = Math.max(22, Math.min(rect.width, rect.height) * 0.42);
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    let nx = dx / R, ny = dy / R;
+    const len = Math.hypot(nx, ny);
+    if (len > 1) { nx /= len; ny /= len; dx = nx * R; dy = ny * R; }
+    const dead = 0.16;
+    const mag = Math.hypot(nx, ny);
+    touch.fireX = mag < dead ? 0 : nx;
+    touch.fireY = mag < dead ? 0 : ny;
+    if (els.fireStick) els.fireStick.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const dirs = els.btnFire.querySelectorAll('.fire-dir');
+    if (dirs.length === 4) {
+      dirs[0].classList.toggle('active', touch.fireY < -0.25);
+      dirs[1].classList.toggle('active', touch.fireY > 0.25);
+      dirs[2].classList.toggle('active', touch.fireX < -0.25);
+      dirs[3].classList.toggle('active', touch.fireX > 0.25);
+    }
+  };
   const fireDown = e => {
     if (match.state !== 'playing' || !touchMode) return;
     e.preventDefault(); e.stopPropagation();
     touch.fireId = e.pointerId;
     try { els.btnFire.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     _touchFire = true; els.btnFire.classList.add('down');
+    updateFireStick(e);
+  };
+  const fireMove = e => {
+    if (e.pointerId !== touch.fireId) return;
+    e.preventDefault();
+    updateFireStick(e);
   };
   const fireUp = e => {
     if (e.pointerId !== undefined && touch.fireId !== null && e.pointerId !== touch.fireId) return;
     touch.fireId = null; resetTouchFire();
   };
   els.btnFire.addEventListener('pointerdown', fireDown);
+  els.btnFire.addEventListener('pointermove', fireMove);
   els.btnFire.addEventListener('pointerup', fireUp);
   els.btnFire.addEventListener('pointercancel', fireUp);
   els.btnFire.addEventListener('lostpointercapture', fireUp);
+
+  // AIM: tap to toggle zoom / soft-lock on touch so the firing thumb stays free.
+  els.btnAim?.setAttribute('aria-pressed', 'false');
+  els.btnAim?.addEventListener('pointerdown', e => {
+    if (match.state !== 'playing' || !touchMode) return;
+    e.preventDefault(); e.stopPropagation();
+    if (match.phase !== 'live' || !player.alive) return;
+    _touchAim = !_touchAim;
+    els.btnAim.classList.toggle('active', _touchAim);
+    els.btnAim.classList.add('down');
+    els.btnAim.setAttribute('aria-pressed', String(_touchAim));
+    setTimeout(() => els.btnAim?.classList.remove('down'), 110);
+    audio.init();
+  });
 
   const bindAction = (el, fn) => {
     if (!el) return;
@@ -1297,17 +1658,105 @@ function bindDesktopInput() {
 function closeAllModals() {
   els.howto?.classList.add('hidden');
   els.settings?.classList.add('hidden');
+  els.armory?.classList.add('hidden');
 }
 function anyModalOpen() {
-  return (els.howto && !els.howto.classList.contains('hidden')) || (els.settings && !els.settings.classList.contains('hidden'));
+  return [els.howto, els.settings, els.armory].some(el => el && !el.classList.contains('hidden'));
 }
 function openModal(el) {
   if (!el) return;
   closeAllModals();
+  if (el === els.armory) renderArmory();
   el.classList.remove('hidden');
   audio.init();
   audio.ui();
-  keys.clear(); firingInput = false; focusInput = false; resetTouchFire();
+  keys.clear(); firingInput = false; focusInput = false;
+  resetTouchFire(); resetTouchAim(); resetAimState();
+}
+
+/* ---- Cores + Armory workbench ---- */
+function updateCoreDisplays(pulse = false) {
+  const txt = String(profile.cores);
+  const b = els.menuCores?.querySelector('b');
+  if (b) b.textContent = txt;
+  if (els.armoryCores) els.armoryCores.textContent = txt;
+  if (pulse) {
+    for (const el of [els.menuCores, els.armoryBank]) {
+      if (!el) continue;
+      el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+    }
+  }
+}
+
+function renderArmory() {
+  if (!els.armoryGrid) return;
+  if (typeof gun === 'undefined') gun = computeGun();
+  const tier = weaponTier();
+  const total = tier.total;
+  const maxedAll = total >= TOTAL_UPGRADES;
+  els.armoryCores.textContent = String(profile.cores);
+  els.armoryTierName.textContent = tierLabel(tier.tier);
+  const into = maxedAll ? 5 : total % 5;
+  els.armoryTierFill.style.width = (into / 5 * 100).toFixed(1) + '%';
+  els.armoryTierSub.textContent = maxedAll ? 'ALL UPGRADES MASTERED' : `${tier.nextAt - total} upgrade${tier.nextAt - total === 1 ? '' : 's'} to ${tierLabel(tier.tier + 1)}`;
+  els.armoryStats.textContent = `DMG ${gun.damage.toFixed(1)} · ${(1 / gun.interval).toFixed(1)} RPS · MAG ${gun.mag} · RELOAD ${gun.reload.toFixed(2)}s`;
+  els.armoryGrid.innerHTML = '';
+  for (const def of UPGRADE_DEFS) {
+    const lv = profile.upgrades[def.id] || 0;
+    const isMax = lv >= def.max;
+    const cost = isMax ? 0 : def.costs[lv];
+    const afford = !isMax && profile.cores >= cost;
+    const card = document.createElement('div');
+    card.className = 'up-card' + (isMax ? ' maxed' : '') + (afford ? ' affordable' : '');
+    card.dataset.upgrade = def.id;
+    card.innerHTML = `
+      <div class="up-head">
+        <span class="up-icon"><svg viewBox="0 0 32 32" aria-hidden="true">${def.icon}</svg></span>
+        <div class="up-title"><span>${def.tag}</span><b>${def.name}</b></div>
+        <span class="up-lv">LV <b>${lv}</b>/${def.max}</span>
+      </div>
+      <p class="up-desc">${def.desc}</p>
+      <div class="up-pips">${Array.from({ length: def.max }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="up-foot">
+        <span class="up-cost">${isMax ? '<b>MAXED</b>' : `<i>◈</i><b>${cost}</b>`}</span>
+        <button class="up-buy" ${isMax || !afford ? 'disabled' : ''}>${isMax ? 'MAX LEVEL' : (afford ? 'UPGRADE' : 'NEED CORES')}</button>
+      </div>`;
+    if (!isMax) {
+      const btn = card.querySelector('.up-buy');
+      btn?.addEventListener('click', () => buyUpgrade(def.id));
+    }
+    els.armoryGrid.appendChild(card);
+  }
+}
+
+function buyUpgrade(id) {
+  const def = UPGRADE_DEFS.find(d => d.id === id);
+  if (!def) return;
+  const lv = profile.upgrades[id] || 0;
+  if (lv >= def.max) return;
+  const cost = def.costs[lv];
+  audio.init();
+  if (profile.cores < cost) { audio.deny(); return; }
+  const beforeTier = weaponTier().tier;
+  profile.cores -= cost;
+  profile.upgrades[id] = lv + 1;
+  saveProfile();
+  applyGunUpgradeToPlayer();
+  buildMagPips(gun.mag);
+  const afterTier = weaponTier().tier;
+  updateCoreDisplays(true);
+  renderArmory();
+  updateHUD(true);
+  audio.upgrade();
+  if (afterTier > beforeTier) {
+    els.armoryTierName?.classList.remove('bump');
+    void els.armoryTierName?.offsetWidth;
+    els.armoryTierName?.classList.add('bump');
+    audio.core();
+    if (match.state === 'playing') announce('WEAPON TIER UP', tierLabel(afterTier), 'VX-9 PULSE RIFLE UPGRADED', 'gold', 1.5);
+  }
+  const again = els.armoryGrid.querySelector(`[data-upgrade="${id}"] .up-buy`);
+  if (again && !again.disabled) again.focus({ preventScroll: true });
 }
 function initSettingsUI() {
   els.sensRange.value = String(settings.sensitivity);
@@ -1316,6 +1765,8 @@ function initSettingsUI() {
   els.volLabel.textContent = Math.round(settings.volume * 100) + '%';
   els.btnAssist.classList.toggle('on', settings.assist);
   els.btnAssist.setAttribute('aria-checked', String(settings.assist));
+  els.btnInk?.classList.toggle('on', settings.ink);
+  els.btnInk?.setAttribute('aria-checked', String(settings.ink));
   els.btnMenuSound.classList.toggle('muted', settings.muted);
   els.btnMenuSound.setAttribute('aria-pressed', String(settings.muted));
   els.btnAssist.addEventListener('click', () => {
@@ -1323,6 +1774,13 @@ function initSettingsUI() {
     els.btnAssist.classList.toggle('on', settings.assist);
     els.btnAssist.setAttribute('aria-checked', String(settings.assist));
     saveSettings(); audio.init(); audio.ui();
+  });
+  els.btnInk?.addEventListener('click', () => {
+    settings.ink = !settings.ink;
+    els.btnInk.classList.toggle('on', settings.ink);
+    els.btnInk.setAttribute('aria-checked', String(settings.ink));
+    applyQuality(); saveSettings(); audio.init(); audio.ui();
+    lastFrame = performance.now();
   });
   els.btnMenuSound.addEventListener('click', () => {
     settings.muted = !settings.muted;
@@ -1338,8 +1796,11 @@ function initUI() {
   click($('btnPlay'), () => { audio.init(); audio.ui(); startMatch(); });
   click($('btnHow'), () => openModal(els.howto));
   click($('btnSettings'), () => openModal(els.settings));
-  click($('btnResume'), () => resumeMatch());
+  click($('btnArmory'), () => openModal(els.armory));
   click($('btnPauseSettings'), () => openModal(els.settings));
+  click($('btnPauseArmory'), () => openModal(els.armory));
+  click($('btnGoArmory'), () => openModal(els.armory));
+  click($('btnResume'), () => resumeMatch());
   click($('btnQuit'), () => quitToMenu());
   click($('btnAgain'), () => startMatch());
   click($('btnMenu'), () => quitToMenu());
@@ -1352,7 +1813,7 @@ function initUI() {
       lastFrame = performance.now();
     });
   });
-  [els.howto, els.settings].forEach(modal => {
+  [els.howto, els.settings, els.armory].forEach(modal => {
     if (!modal) return;
     modal.addEventListener('pointerdown', e => {
       if (e.target === modal) {
@@ -1692,9 +2153,9 @@ function updateCamera(dt, time) {
   if (match.state === 'playing') {
     if (player.alive) {
       const s = player.scale;
-      const aiming = focusInput && !touchMode && match.phase === 'live';
-      cam.shoulder = damp(cam.shoulder, aiming ? 0.58 : 0.82, 10, dt);
-      const distBase = aiming ? 3.3 : 3.95;
+      const aimK = clamp(aim.blend, 0, 1);
+      cam.shoulder = damp(cam.shoulder, lerp(0.82, 0.58, aimK), 10, dt);
+      const distBase = lerp(3.95, 3.3, aimK);
       _camPivot.set(player.pos.x, player.pos.y + 1.52 * s, player.pos.z);
       const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
       const sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
@@ -1724,7 +2185,7 @@ function updateCamera(dt, time) {
         (Math.random() * 2 - 1) * sh * 0.02,
         'YXZ'
       );
-      const targetFov = 74 + cam.fovKick - (aiming ? 15 : 0) - (player.overdriveTimer > 0 ? 2 : 0);
+      const targetFov = 74 + cam.fovKick - aimK * 15 - (player.overdriveTimer > 0 ? 2 : 0);
       cam.fovCur = damp(cam.fovCur, targetFov, 11, dt);
       if (Math.abs(camera.fov - cam.fovCur) > 0.01) {
         camera.fov = cam.fovCur; camera.updateProjectionMatrix();
@@ -2026,6 +2487,7 @@ function updateHUD(force = false, dt = 0) {
   hud.txt('ammoMax', els.ammoMax, String(c.magSize));
   hud.toggle('ammoLow', els.ammoNow.parentElement, 'low', c.ammo <= Math.ceil(c.magSize * 0.22) || c.reloadTimer > 0);
   hud.txt('weaponMode', els.weaponMode, od ? 'OVERDRIVE' : 'AUTO');
+  hud.txt('weaponTier', els.weaponTier, tierLabel());
   const reloading = c.reloadTimer > 0;
   hud.txt('reloadHint', els.reloadHint, reloading ? 'RELOADING' : c.ammo <= 0 ? 'R · EMPTY' : 'R · RELOAD');
   const pipKey = c.ammo + (od ? 's' : '');
@@ -2038,7 +2500,7 @@ function updateHUD(force = false, dt = 0) {
     }
   }
   hud.toggle('reloadActive', els.reloadTrack, 'active', reloading);
-  hud.style('reloadW', els.reloadFill, 'width', reloading ? (clamp(1 - c.reloadTimer / PLAYER_GUN.reload, 0, 1) * 100).toFixed(1) + '%' : '0%');
+  hud.style('reloadW', els.reloadFill, 'width', reloading ? (clamp(1 - c.reloadTimer / gun.reload, 0, 1) * 100).toFixed(1) + '%' : '0%');
 
   /* scoreboard + timer */
   hud.txt('scoreA', els.scoreAlpha, String(match.scoreA));
@@ -2048,12 +2510,16 @@ function updateHUD(force = false, dt = 0) {
   const pips = [els.pipA1, els.pipA2, els.pipO1, els.pipO2];
   for (let i = 0; i < 4; i++) hud.toggle('pip' + i, pips[i], 'down', !combatants[i] || !combatants[i].alive);
 
-  /* crosshair + respawn */
-  const aiming = focusInput && !touchMode && match.phase === 'live';
-  hud.toggle('chAim', els.crosshair, 'aiming', aiming);
+  /* crosshair + aim + respawn */
+  hud.toggle('chAim', els.crosshair, 'aiming', aim.on);
+  hud.toggle('chLock', els.crosshair, 'locked', aim.on && !!aim.lock);
   hud.toggle('chOd', els.crosshair, 'overdrive', od);
-  hud.toggle('chEnemy', els.crosshair, 'enemy', aimingAtEnemy());
+  hud.toggle('chEnemy', els.crosshair, 'enemy', (aim.on && !!aim.lock) || aimingAtEnemy());
+  hud.toggle('aimTagShow', els.aimTag, 'show', aim.on);
+  hud.txt('aimTagTxt', els.aimTag, aim.on && aim.lock ? 'LOCK' : (aim.on ? 'AIM' : 'AIM'));
+  hud.toggle('tAimOn', els.btnAim, 'active', touchMode && _touchAim);
   hud.style('chVis', els.crosshair, 'opacity', c.alive && match.phase !== 'ending' ? '1' : '0');
+  hud.toggle('tFireDown', els.btnFire, 'down', touchMode && _touchFire);
   const deadNow = !c.alive && match.phase === 'live';
   hud.toggle('respawnShow', els.respawn, 'show', deadNow);
   if (deadNow) {
@@ -2125,6 +2591,7 @@ function updateGameplay(dt) {
     }
   }
   updatePlayerMoveInput();
+  updateAim(dt);
   if (live) updatePlayerFire();
   updatePlayer(dt, live);
   for (const c of combatants) if (c.ai) updateBot(c, dt, live);
@@ -2194,6 +2661,8 @@ function boot() {
   applyTouchMode(detectTouch());
   applyQuality();
   initUI();
+  updateCoreDisplays();
+  armAudioUnlock();
   resetMatch();
   match.phase = 'idle';
   setState('menu');
